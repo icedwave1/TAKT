@@ -8,14 +8,6 @@ AMD Ryzen и видеокарты NVIDIA. Тринадцать модулей т
 службы, NVIDIA, питание, сеть, ETW, NTFS/NVMe, ввод, аудио, DWM, Defender),
 три профиля, режим проверки без записи и полный откат в один клик.
 
-![Обзор](docs/screenshots/05-overview.png)
-
-![Модуль](docs/screenshots/04-module.png)
-
-![Детали твика](docs/screenshots/06-expanded.png)
-
-![Журнал и откат](docs/screenshots/07-journal.png)
-
 ---
 
 ## Что внутри
