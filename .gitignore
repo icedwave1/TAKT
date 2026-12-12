@@ -1,0 +1,6 @@
+/target
+/screenshots
+.vscode/
+.idea/
+*.rs.bk
+*.log
