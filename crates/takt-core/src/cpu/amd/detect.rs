@@ -478,10 +478,14 @@ mod tests {
         for g in 0..l3_groups {
             let mut mask = 0u64;
             for _ in 0..cores_per_group {
-                let primary = 1u64 << bit;
+                let primary = 1u64 << (bit % 64);
                 mask |= primary;
                 cores.push(crate::cpu::CoreSlot {
-                    full_mask: primary | (primary << 1),
+                    full_mask: if bit + 1 < 64 {
+                        primary | (primary << 1)
+                    } else {
+                        primary
+                    },
                     primary_mask: primary,
                     efficiency_class: 0,
                     l3_index: g,

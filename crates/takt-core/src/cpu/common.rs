@@ -37,18 +37,16 @@ impl CpuId {
 /// Parse the `Identifier` registry value into a [`CpuId`].
 pub fn parse_identifier(raw: &str) -> CpuId {
     let mut id = CpuId::default();
-    let mut words = raw.split_whitespace();
-    while let Some(word) = words.next() {
-        let key = word.to_ascii_lowercase();
-        let value = match words.next() {
-            Some(v) => v,
-            None => break,
+    let tokens: Vec<&str> = raw.split_whitespace().collect();
+    for pair in tokens.windows(2) {
+        let key = pair[0].to_ascii_lowercase();
+        let Some(parsed) = pair[1].parse::<u32>().ok() else {
+            continue;
         };
-        let parsed = value.parse::<u32>().ok();
         match key.as_str() {
-            "family" => id.family = parsed.unwrap_or(0),
-            "model" => id.model = parsed.unwrap_or(0),
-            "stepping" => id.stepping = parsed.unwrap_or(0),
+            "family" => id.family = parsed,
+            "model" => id.model = parsed,
+            "stepping" => id.stepping = parsed,
             _ => {}
         }
     }

@@ -102,6 +102,7 @@ pub fn set_game_ifeo_priority(exe_name: &str, rec: &mut BackupRecorder) -> Resul
 
 /// Immediately purge the Windows Standby List (analog of ISLC).
 pub fn purge_standby_list() -> bool {
+    let _ = crate::elevation::enable_privilege("SeProfileSingleProcessPrivilege");
     unsafe {
         let mut cmd: i32 = MEMORY_PURGE_STANDBY_LIST;
         let status = NtSetSystemInformation(
@@ -147,12 +148,17 @@ impl GameBooster {
             let mut timer_active = false;
             let mut purges = 0u64;
             let mut throttled_once = false;
+            let mut last_purge: Option<std::time::Instant> = None;
+            const PURGE_COOLDOWN: Duration = Duration::from_secs(30);
 
             while !flag_clone.load(Ordering::Relaxed) {
                 let procs = list_processes();
                 let active_game = procs.iter().find_map(|(name, _pid)| {
-                    let lower = name.to_ascii_lowercase();
-                    if config.watched_games.iter().any(|g| g == &lower) {
+                    if config
+                        .watched_games
+                        .iter()
+                        .any(|g| g.eq_ignore_ascii_case(name))
+                    {
                         Some(name.clone())
                     } else {
                         None
@@ -166,8 +172,13 @@ impl GameBooster {
                         timer_active =
                             set_timer_resolution(config.timer_resolution_100ns, true).is_some();
                     }
-                    if free_pct <= config.purge_below_free_pct && purge_standby_list() {
+                    let cooldown_ok = last_purge.is_none_or(|t| t.elapsed() >= PURGE_COOLDOWN);
+                    if free_pct <= config.purge_below_free_pct
+                        && cooldown_ok
+                        && purge_standby_list()
+                    {
                         purges += 1;
+                        last_purge = Some(std::time::Instant::now());
                     }
                     if !throttled_once {
                         set_processes_priority(
@@ -205,6 +216,10 @@ impl GameBooster {
 
             if timer_active {
                 set_timer_resolution(config.timer_resolution_100ns, false);
+            }
+            if throttled_once {
+                let procs = list_processes();
+                set_processes_priority(&procs, &config.throttle_background, NORMAL_PRIORITY_CLASS);
             }
             if let Ok(mut st) = status_clone.lock() {
                 st.running = false;
@@ -279,8 +294,7 @@ fn list_processes() -> Vec<(String, u32)> {
 
 fn set_processes_priority(procs: &[(String, u32)], targets: &[String], priority_class: u32) {
     for (name, pid) in procs {
-        let lower = name.to_ascii_lowercase();
-        if targets.iter().any(|t| t == &lower) {
+        if targets.iter().any(|t| t.eq_ignore_ascii_case(name)) {
             unsafe {
                 let handle = OpenProcess(PROCESS_SET_INFORMATION, 0, *pid);
                 if !handle.is_null() {

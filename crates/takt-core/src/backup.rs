@@ -65,7 +65,7 @@ impl BackupSnapshot {
     pub fn new(label: impl Into<String>) -> Self {
         let now = Local::now();
         Self {
-            id: now.format("%Y%m%d_%H%M%S").to_string(),
+            id: now.format("%Y%m%d_%H%M%S_%3f").to_string(),
             created_at: now.to_rfc3339(),
             label: label.into(),
             restore_point_created: false,
@@ -244,10 +244,15 @@ impl BackupRecorder {
     }
 
     pub fn disable_task(&mut self, task_path: &str) -> Result<()> {
+        if self.dry_run {
+            return Ok(());
+        }
         if self.seen_task.insert(task_path.to_ascii_lowercase()) {
             // Record the *real* previous state: blindly enabling on rollback
-            // would switch on tasks the user had disabled himself.
-            let was_enabled = crate::winutil::task_is_enabled(task_path).unwrap_or(true);
+            // would switch on tasks the user had disabled himself or that do not exist.
+            let Some(was_enabled) = crate::winutil::task_is_enabled(task_path) else {
+                return Err(Error::msg(format!("Задача не найдена: {task_path}")));
+            };
             self.snapshot.tasks.push(TaskBackupEntry {
                 task_path: task_path.to_string(),
                 was_enabled,
@@ -256,15 +261,15 @@ impl BackupRecorder {
                 return Ok(());
             }
         }
-        if self.dry_run {
-            return Ok(());
-        }
         run_cmd("schtasks", &["/Change", "/TN", task_path, "/Disable"])?;
         Ok(())
     }
 
     /// Remember a shell command that will restore a setting on rollback.
     pub fn record_restore(&mut self, program: &str, args: &[&str], note: &str) {
+        if self.dry_run {
+            return;
+        }
         self.snapshot.custom_restores.push(RestoreCommand {
             program: program.to_string(),
             args: args.iter().map(|a| a.to_string()).collect(),
@@ -310,12 +315,13 @@ impl BackupRecorder {
 
     /// Becomes a Defender exclusion and is removed again on rollback.
     pub fn add_defender_exclusion(&mut self, path: &str) -> Result<()> {
-        let escaped = path.replace('\'', "''");
-        if !self.dry_run {
-            run_powershell(&format!(
-                "Add-MpPreference -ExclusionPath '{escaped}' -ErrorAction SilentlyContinue"
-            ))?;
+        if self.dry_run {
+            return Ok(());
         }
+        let escaped = path.replace('\'', "''");
+        run_powershell(&format!(
+            "Add-MpPreference -ExclusionPath '{escaped}' -ErrorAction Stop"
+        ))?;
         self.snapshot.defender_exclusions.push(path.to_string());
         Ok(())
     }
@@ -324,6 +330,14 @@ impl BackupRecorder {
 /// Restore all recorded registry values, services, tasks, BCD, and power scheme.
 pub fn rollback_snapshot(snapshot: &BackupSnapshot) -> RollbackReport {
     let mut report = RollbackReport::default();
+
+    // Impersonate TrustedInstaller when running elevated so protected keys
+    // (Autologger, MMDevices, Defender, Driver Class) can be restored cleanly.
+    let _ti_guard = if crate::elevation::check_elevation().is_admin {
+        crate::elevation::impersonate_trusted_installer().ok()
+    } else {
+        None
+    };
 
     // Reverse order of registry edits so earlier state wins
     for entry in snapshot.registry_entries.iter().rev() {

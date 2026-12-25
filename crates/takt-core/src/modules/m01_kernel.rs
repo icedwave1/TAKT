@@ -299,7 +299,6 @@ pub fn apply(id: &str, hw: &HardwareProfile, rec: &mut BackupRecorder) -> Result
                 run_cmd("bcdedit", &["/set", "disabledynamictick", "yes"])?;
                 run_cmd("bcdedit", &["/set", "tscsyncpolicy", "enhanced"])?;
                 let _ = run_cmd("bcdedit", &["/deletevalue", "useplatformclock"]);
-                run_cmd("bcdedit", &["/set", "bootmenupolicy", "legacy"])?;
                 let _ = run_cmd("bcdedit", &["/set", "x2apicpolicy", "enable"]);
                 let _ = run_cmd("bcdedit", &["/set", "uselegacyapicmode", "no"]);
             }

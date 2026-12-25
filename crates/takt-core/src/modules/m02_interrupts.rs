@@ -130,6 +130,12 @@ pub fn apply(id: &str, hw: &HardwareProfile, rec: &mut BackupRecorder) -> Result
                 let msi_key = format!(
                     r"{inst}\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
                 );
+                // Only flip MSISupported on devices that already advertise the
+                // MSI properties key; forcing it on legacy devices can break
+                // the driver or cause a BSOD.
+                if reg_read_dword(Hive::Hklm, &msi_key, "MSISupported").is_none() {
+                    continue;
+                }
                 rec.set_dword(Hive::Hklm, &msi_key, "MSISupported", 1)?;
                 if *cls == TargetClass::Display {
                     let aff_key =
@@ -152,6 +158,9 @@ pub fn apply(id: &str, hw: &HardwareProfile, rec: &mut BackupRecorder) -> Result
                 // Vendor-specific mask: P-cores only on Intel hybrid, one
                 // thread per CCX/LLC on AMD, core 0 always free.
                 let mask = hw.pick_offload_core_mask(slot);
+                if mask == 0 {
+                    continue;
+                }
                 let mask_bytes = crate::cpu::common::mask_bytes(mask);
                 let aff_key =
                     format!(r"{inst}\Device Parameters\Interrupt Management\Affinity Policy");

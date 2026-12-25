@@ -178,13 +178,28 @@ pub fn apply(id: &str, rec: &mut BackupRecorder) -> Result<String> {
         return Ok("Папки библиотек игр не обнаружены".into());
     }
 
+    // Do not record paths that were already excluded by the user, otherwise
+    // rollback would remove pre-existing user exclusions.
+    let existing = if rec.dry_run {
+        Vec::new()
+    } else {
+        current_exclusions()
+    };
+
     let mut added = 0usize;
+    let mut skipped = 0usize;
     for path in &libs {
-        if rec.add_defender_exclusion(&path.to_string_lossy()).is_ok() {
+        let p_str = path.to_string_lossy();
+        let needle = normalize(&p_str);
+        if existing.iter().any(|ex| normalize(ex) == needle) {
+            skipped += 1;
+            continue;
+        }
+        if rec.add_defender_exclusion(&p_str).is_ok() {
             added += 1;
         }
     }
     Ok(format!(
-        "Добавлено {added} папок игр в исключения Defender (снимаются при откате)"
+        "Добавлено {added} папок игр в исключения Defender (уже было: {skipped}, снимаются при откате)"
     ))
 }

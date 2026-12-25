@@ -176,8 +176,26 @@ pub fn apply(id: &str, hw: &HardwareProfile, rec: &mut BackupRecorder) -> Result
                 ));
             }
             if !rec.dry_run {
+                let prev = run_powershell(
+                    "$m = Get-MMAgent -ErrorAction SilentlyContinue; \
+                     if ($m) { \"$($m.MemoryCompression),$($m.PageCombining)\" }",
+                )
+                .unwrap_or_default();
+                let mut restore_parts = Vec::new();
+                let mut cols = prev.trim().split(',');
+                if cols.next().is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+                    restore_parts
+                        .push("Enable-MMAgent -MemoryCompression -ErrorAction SilentlyContinue");
+                }
+                if cols.next().is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+                    restore_parts
+                        .push("Enable-MMAgent -PageCombining -ErrorAction SilentlyContinue");
+                }
+                if !restore_parts.is_empty() {
+                    rec.record_powershell_restore(&restore_parts.join("; "), "MMAgent");
+                }
                 run_powershell(
-                    "Disable-MMAgent -MemoryCompression -ErrorAction SilentlyContinue; \
+                    "Disable-MMAgent -MemoryCompression -ErrorAction Stop; \
                      Disable-MMAgent -PageCombining -ErrorAction SilentlyContinue",
                 )?;
             }
@@ -286,8 +304,12 @@ pub fn apply(id: &str, hw: &HardwareProfile, rec: &mut BackupRecorder) -> Result
                 0,
             )?;
             if !rec.dry_run {
-                rec.record_restore("powercfg", &["-h", "on"], "Гибернация");
-                let _ = run_cmd("powercfg", &["-h", "off"]);
+                // Only schedule re-enabling hibernation on rollback if it was
+                // actually enabled before we turned it off.
+                if std::path::Path::new(r"C:\hiberfil.sys").exists() {
+                    rec.record_restore("powercfg", &["-h", "on"], "Гибернация");
+                }
+                run_cmd("powercfg", &["-h", "off"])?;
             }
             Ok("Гибернация (powercfg -h off) и Fast Startup отключены".into())
         }

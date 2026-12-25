@@ -55,13 +55,15 @@ pub fn apply(id: &str, rec: &mut BackupRecorder) -> Result<String> {
             "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",
         )
         .is_some()
+            && rec
+                .set_dword(
+                    Hive::Hklm,
+                    &fx_sub,
+                    "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",
+                    1,
+                )
+                .is_ok()
         {
-            let _ = rec.set_dword(
-                Hive::Hklm,
-                &fx_sub,
-                "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5",
-                1,
-            );
             fx_count += 1;
         }
     }
@@ -76,11 +78,24 @@ pub fn apply(id: &str, rec: &mut BackupRecorder) -> Result<String> {
             continue;
         }
         let ps = format!(r"{media_root}\{sub}\PowerSettings");
-        if reg_read_dword(Hive::Hklm, &ps, "IdlePowerState").is_some()
-            || crate::winutil::reg_read_raw(Hive::Hklm, &ps, "IdlePowerState").is_some()
-        {
-            let _ = rec.set_binary(Hive::Hklm, &ps, "IdlePowerState", &zero4);
-            let _ = rec.set_binary(Hive::Hklm, &ps, "PerformanceIdleTime", &zero4);
+        let existing = crate::winutil::reg_read_raw(Hive::Hklm, &ps, "IdlePowerState");
+        let ok = match existing {
+            Some(crate::winutil::SavedRegValue::Dword(_)) => {
+                rec.set_dword(Hive::Hklm, &ps, "IdlePowerState", 0).is_ok()
+                    && rec
+                        .set_dword(Hive::Hklm, &ps, "PerformanceIdleTime", 0)
+                        .is_ok()
+            }
+            Some(_) => {
+                rec.set_binary(Hive::Hklm, &ps, "IdlePowerState", &zero4)
+                    .is_ok()
+                    && rec
+                        .set_binary(Hive::Hklm, &ps, "PerformanceIdleTime", &zero4)
+                        .is_ok()
+            }
+            None => false,
+        };
+        if ok {
             codec_count += 1;
         }
     }

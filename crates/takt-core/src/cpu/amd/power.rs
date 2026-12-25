@@ -34,10 +34,9 @@ pub fn apply(profile: &AmdProfile, rec: &mut BackupRecorder) -> Result<String> {
     remember_scheme(rec);
 
     // Unpark every core, maximum performance preference, keep boost states.
-    let base: [(&str, &str, &str); 4] = [
+    let base: [(&str, &str, &str); 3] = [
         ("CPMINCORES", "100", "Парковка ядер (мин. ядра)"),
         ("PERFEPP", "0", "EPP (энергопредпочтение)"),
-        ("PROCTHROTTLEMIN", "100", "Минимальное состояние CPU"),
         ("IDLEDISABLE", "0", "C-states (нужны Precision Boost)"),
     ];
     for (setting, value, note) in base {
@@ -107,7 +106,6 @@ pub fn state(profile: &AmdProfile) -> TweakState {
     let mut states = vec![
         state_of(SUB_PROCESSOR, "CPMINCORES", 100),
         state_of(SUB_PROCESSOR, "PERFEPP", 0),
-        state_of(SUB_PROCESSOR, "PROCTHROTTLEMIN", 100),
         state_of(SUB_PCIEXPRESS, "ASPM", 0),
     ];
     if profile.zen.supports_cppc() {

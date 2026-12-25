@@ -70,7 +70,7 @@ impl TaktEngine {
         }
 
         // Impersonate TrustedInstaller if possible so protected keys succeed
-        let _ti_guard = if !dry_run && self.elevation.is_admin {
+        let ti_guard = if !dry_run && self.elevation.is_admin {
             impersonate_trusted_installer().ok()
         } else {
             None
@@ -106,6 +106,10 @@ impl TaktEngine {
                 }
             }
         }
+
+        // Drop impersonation before saving the snapshot JSON so the backup file
+        // is not owned by TrustedInstaller.
+        drop(ti_guard);
 
         let saved_path = if !dry_run {
             rec.snapshot.save_to_disk(&self.backup_dir).ok()

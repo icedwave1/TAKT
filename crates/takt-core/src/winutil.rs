@@ -340,18 +340,40 @@ pub fn task_is_enabled(task_path: &str) -> Option<bool> {
 }
 
 /// Active AC index of a power setting, read without parsing localized labels.
+///
+/// `powercfg /query` prints min/max/increment or possible indices first and
+/// ALWAYS finishes with the two lines:
+///   Current AC Power Setting Index: 0x...
+///   Current DC Power Setting Index: 0x...
+/// Taking the second-to-last `0x...` line reads the real AC value regardless
+/// of OS display language.
 pub fn powercfg_ac_index(subgroup: &str, setting: &str) -> Option<u32> {
     let out = run_cmd("powercfg", &["/query", "SCHEME_CURRENT", subgroup, setting]).ok()?;
-    let lower = out.to_ascii_lowercase();
-    let start = lower.find("0x")?;
-    let hex: String = lower[start + 2..]
-        .chars()
-        .take_while(|c| c.is_ascii_hexdigit())
+    parse_powercfg_ac_index(&out)
+}
+
+fn parse_powercfg_ac_index(out: &str) -> Option<u32> {
+    let values: Vec<u32> = out
+        .lines()
+        .filter_map(|line| {
+            let lower = line.to_ascii_lowercase();
+            let pos = lower.find("0x")?;
+            let hex: String = lower[pos + 2..]
+                .chars()
+                .take_while(|c| c.is_ascii_hexdigit())
+                .collect();
+            if hex.is_empty() {
+                None
+            } else {
+                u32::from_str_radix(&hex, 16).ok()
+            }
+        })
         .collect();
-    if hex.is_empty() {
-        return None;
+    if values.len() >= 2 {
+        Some(values[values.len() - 2])
+    } else {
+        None
     }
-    u32::from_str_radix(&hex, 16).ok()
 }
 
 /// Run an external command with CREATE_NO_WINDOW and return stdout on success.
@@ -392,4 +414,24 @@ pub fn run_powershell(script: &str) -> Result<String> {
             script,
         ],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_real_ac_index_from_localized_powercfg() {
+        let sample = "\
+GUID схемы питания: 4f6cdaac-e1f7-4563-8551-5f3f8d1bdc4d  (Максимальная производительность)
+  GUID подгруппы: 54533251-82be-4824-96c1-47b60b740d00  (Управление питанием процессора)
+    Минимальная возможная настройка: 0x00000000
+    Максимальная возможная настройка: 0x00000064
+    Инкремент возможных настроек: 0x00000001
+  Текущий индекс настройки питания от сети: 0x00000064
+  Текущий индекс настройки питания от батарей: 0x00000005
+";
+        assert_eq!(parse_powercfg_ac_index(sample), Some(0x64));
+        assert_eq!(parse_powercfg_ac_index("no hex values here"), None);
+    }
 }

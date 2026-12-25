@@ -511,7 +511,7 @@ impl TaktApp {
             self.booster_on = false;
             self.booster_status = BoosterStatus::default();
         } else {
-            let cfg = takt_core::BoosterConfig::default();
+            let cfg = self.booster_cfg.clone();
             self.booster = Some(GameBooster::start(cfg));
             self.booster_on = true;
         }

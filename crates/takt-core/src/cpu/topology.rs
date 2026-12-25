@@ -246,7 +246,10 @@ fn walk<F: FnMut(LOGICAL_PROCESSOR_RELATIONSHIP, &SYSTEM_LOGICAL_PROCESSOR_INFOR
         if len == 0 {
             return;
         }
-        let mut buf = vec![0u8; len as usize];
+        // Allocate as Vec<u64> to guarantee 8-byte alignment for
+        // SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX.
+        let words = (len as usize).div_ceil(size_of::<u64>());
+        let mut buf = vec![0u64; words];
         if GetLogicalProcessorInformationEx(
             relationship,
             buf.as_mut_ptr()
@@ -257,16 +260,21 @@ fn walk<F: FnMut(LOGICAL_PROCESSOR_RELATIONSHIP, &SYSTEM_LOGICAL_PROCESSOR_INFOR
             return;
         }
 
-        let header = size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>();
+        let base = buf.as_ptr().cast::<u8>();
+        let total = (len as usize).min(buf.len() * size_of::<u64>());
+        // Minimum header is Relationship (4 bytes) + Size (4 bytes).
+        const MIN_HEADER: usize = 8;
         let mut offset = 0usize;
-        while offset + header <= len as usize {
-            let info =
-                &*(buf.as_ptr().add(offset) as *const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX);
-            if info.Size == 0 {
+        while offset + MIN_HEADER <= total {
+            let info = &*(base
+                .add(offset)
+                .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>());
+            let rec_size = info.Size as usize;
+            if rec_size < MIN_HEADER || offset + rec_size > total {
                 break;
             }
             visit(info.Relationship, info);
-            offset += info.Size as usize;
+            offset += rec_size;
         }
     }
 }
@@ -275,7 +283,7 @@ fn enumerate_cores() -> Vec<(u64, u8)> {
     let mut result = Vec::new();
     walk(RelationProcessorCore, |_, info| {
         let proc_rel = unsafe { &info.Anonymous.Processor };
-        if proc_rel.GroupCount > 0 {
+        if proc_rel.GroupCount > 0 && proc_rel.GroupMask[0].Group == 0 {
             result.push((proc_rel.GroupMask[0].Mask as u64, proc_rel.EfficiencyClass));
         }
     });
@@ -287,10 +295,14 @@ fn enumerate_caches() -> (Vec<CacheGroup>, Vec<CacheGroup>) {
     let mut l3 = Vec::new();
     walk(RelationCache, |_, info| {
         let cache = unsafe { &info.Anonymous.Cache };
+        let gm = unsafe { cache.Anonymous.GroupMask };
+        if gm.Group != 0 {
+            return;
+        }
         let group = CacheGroup {
             level: cache.Level,
             size_kb: cache.CacheSize / 1024,
-            mask: unsafe { cache.Anonymous.GroupMask.Mask as u64 },
+            mask: gm.Mask as u64,
         };
         match cache.Level {
             2 => l2.push(group),

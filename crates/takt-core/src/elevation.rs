@@ -2,7 +2,9 @@ use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 use serde::{Deserialize, Serialize};
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LUID};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_NOT_ALL_ASSIGNED, HANDLE, LUID,
+};
 use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, DuplicateTokenEx, GetTokenInformation, ImpersonateLoggedOnUser,
     LookupPrivilegeValueW, RevertToSelf, SecurityImpersonation, TokenElevation, TokenPrimary,
@@ -72,12 +74,19 @@ pub fn check_elevation() -> ElevationStatus {
             buf.len() as u32,
             &mut ret_len,
         ) != 0
+            && (ret_len as usize) >= std::mem::size_of::<TOKEN_USER>() + 12
         {
             let tu = &*(buf.as_ptr().cast::<TOKEN_USER>());
-            // S-1-5-18 has Revision=1, SubAuthorityCount=1, Value=5, SubAuthority[0]=18
-            let sid_bytes = std::slice::from_raw_parts(tu.User.Sid.cast::<u8>(), 12);
-            if sid_bytes[0] == 1 && sid_bytes[1] == 1 && sid_bytes[7] == 5 && sid_bytes[8] == 18 {
-                status.is_system = true;
+            let sid_ptr = tu.User.Sid.cast::<u8>();
+            let base = buf.as_ptr() as usize;
+            let end = base + (ret_len as usize).min(buf.len());
+            if !sid_ptr.is_null() && (sid_ptr as usize) >= base && (sid_ptr as usize) + 12 <= end {
+                // S-1-5-18 has Revision=1, SubAuthorityCount=1, Value=5, SubAuthority[0]=18
+                let sid_bytes = std::slice::from_raw_parts(sid_ptr, 12);
+                if sid_bytes[0] == 1 && sid_bytes[1] == 1 && sid_bytes[7] == 5 && sid_bytes[8] == 18
+                {
+                    status.is_system = true;
+                }
             }
         }
 
@@ -117,22 +126,30 @@ pub fn impersonate_trusted_installer() -> Result<TrustedInstallerGuard> {
         enable_privilege("SeDebugPrivilege")?;
         let _ = enable_privilege("SeImpersonatePrivilege");
 
-        // 1. Impersonate winlogon.exe (SYSTEM) so we have permission to open TrustedInstaller.exe
+        // 1. Impersonate winlogon.exe (SYSTEM) so we have permission to open TrustedInstaller.exe.
+        // Hold the guard immediately so any subsequent failure reverts cleanly instead of
+        // leaking SYSTEM impersonation on the calling thread.
         let winlogon_pid =
             find_process_pid("winlogon.exe").ok_or_else(|| Error::msg("winlogon.exe не найден"))?;
         impersonate_pid(winlogon_pid)?;
+        let guard = TrustedInstallerGuard { active: true };
 
         // 2. Ensure TrustedInstaller service is running and get its PID
         let ti_pid = start_and_get_ti_pid()?;
 
         // 3. Impersonate TrustedInstaller.exe token
         impersonate_pid(ti_pid)?;
-    }
 
-    Ok(TrustedInstallerGuard { active: true })
+        Ok(guard)
+    }
 }
 
-unsafe fn enable_privilege(name: &str) -> Result<()> {
+/// Enable a named token privilege on the current process token.
+pub fn enable_privilege(name: &str) -> Result<()> {
+    unsafe { enable_privilege_inner(name) }
+}
+
+unsafe fn enable_privilege_inner(name: &str) -> Result<()> {
     let mut token: HANDLE = null_mut();
     if OpenProcessToken(
         GetCurrentProcess(),
@@ -167,12 +184,16 @@ unsafe fn enable_privilege(name: &str) -> Result<()> {
         }],
     };
     let ok = AdjustTokenPrivileges(token, 0, &mut tp, 0, null_mut(), null_mut());
+    let last_err = GetLastError();
     CloseHandle(token);
     if ok == 0 {
         return Err(Error::msg(format!(
-            "AdjustTokenPrivileges: {}",
-            std::io::Error::last_os_error()
+            "AdjustTokenPrivileges({name}): {}",
+            std::io::Error::from_raw_os_error(last_err as i32)
         )));
+    }
+    if last_err == ERROR_NOT_ALL_ASSIGNED {
+        return Err(Error::msg(format!("Привилегия {name} не назначена токену")));
     }
     Ok(())
 }

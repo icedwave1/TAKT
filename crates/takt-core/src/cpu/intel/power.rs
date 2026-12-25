@@ -54,14 +54,13 @@ pub fn apply(profile: &IntelProfile, rec: &mut BackupRecorder) -> Result<String>
         &boost.to_string(),
     )?;
 
-    let settings: [(&str, &str, &str); 3] = [
+    let settings: [(&str, &str, &str); 2] = [
         (
             "PERFEPP",
             "0",
             "EPP (Speed Shift, 0 = макс. производительность)",
         ),
         ("CPMINCORES", "100", "Парковка ядер (мин. ядра)"),
-        ("PROCTHROTTLEMIN", "100", "Минимальное состояние CPU"),
     ];
     for (setting, value, note) in settings {
         record_and_set(rec, SUB_PROCESSOR, setting, note, value)?;
@@ -119,7 +118,6 @@ pub fn state(profile: &IntelProfile) -> TweakState {
         state_of(SUB_PROCESSOR, "PERFBOOSTMODE", boost_mode(profile)),
         state_of(SUB_PROCESSOR, "PERFEPP", 0),
         state_of(SUB_PROCESSOR, "CPMINCORES", 100),
-        state_of(SUB_PROCESSOR, "PROCTHROTTLEMIN", 100),
         state_of(SUB_PCIEXPRESS, "ASPM", 0),
     ];
     if profile.is_hybrid {

@@ -412,14 +412,12 @@ fn clean_name(name: &str) -> String {
     if let Some(pos) = s.find('@') {
         s.truncate(pos);
     }
-    // Drop a leading "12th Gen " / "3rd Gen " prefix.
+    // Drop a leading "12th Gen " / "1st Gen " / "2nd Gen " / "3rd Gen " prefix.
     if let Some(pos) = s.find(" Gen ") {
-        let prefix = &s[..pos];
-        if prefix.chars().filter(|c| c.is_ascii_digit()).count() > 0
-            && prefix
-                .chars()
-                .all(|c| c.is_ascii_digit() || c == 'T' || c == 't' || c == 'H')
-        {
+        let prefix = s[..pos].trim_start();
+        let digits_len = prefix.chars().take_while(|c| c.is_ascii_digit()).count();
+        let suffix = prefix[digits_len..].to_ascii_lowercase();
+        if digits_len > 0 && matches!(suffix.as_str(), "" | "st" | "nd" | "rd" | "th") {
             s = s[pos + 5..].to_string();
         }
     }
